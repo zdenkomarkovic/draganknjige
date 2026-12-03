@@ -93,19 +93,33 @@ async function toProducts(list: ProductRow[], firstImageOnly = true): Promise<Pr
 }
 
 /**
- * Pretraga po nazivu "eliminacijom": svaka ukucana reč (ili njen deo) mora da se nalazi u nazivu,
- * pa se rezultati sužavaju sa svakim novim slovom i svakom novom rečju. Redosled reči nije bitan.
+ * Pretraga po naslovu i tekstu proizvoda "eliminacijom": svaka ukucana reč (ili njen deo) mora da se
+ * nalazi u naslovu ili u nekom od opisa. Redosled reči nije bitan, a pogoci u naslovu idu prvi.
+ * Reči kraće od 3 znaka traže se samo u naslovu (u opisima bi se poklapale sa skoro svime).
  */
-function searchClause(q: string): { sql: string; params: unknown[] } {
+const TEXT_COLUMNS = ['p.name', 'p.short_description', 'p.summary', 'p.description']
+
+function searchClause(q: string): { sql: string; params: string[]; rankSql: string; rankParams: string[] } {
   const tokens = q
     .split(/\s+/)
     .map((t) => t.replace(/[^\p{L}\p{N}]/gu, ''))
     .filter(Boolean)
     .slice(0, 8)
-  if (tokens.length === 0) return { sql: '1=1', params: [] }
+  if (tokens.length === 0) return { sql: '1=1', params: [], rankSql: '', rankParams: [] }
+
+  const parts: string[] = []
+  const params: string[] = []
+  for (const t of tokens) {
+    const columns = t.length < 3 ? ['p.name'] : TEXT_COLUMNS
+    parts.push(`(${columns.map((c) => `${c} LIKE ?`).join(' OR ')})`)
+    params.push(...columns.map(() => `%${t}%`))
+  }
   return {
-    sql: tokens.map(() => 'p.name LIKE ?').join(' AND '),
-    params: tokens.map((t) => `%${t}%`),
+    sql: parts.join(' AND '),
+    params,
+    // 0 = sve reči su u naslovu, 1 = bar jedna je nađena samo u tekstu
+    rankSql: `CASE WHEN ${tokens.map(() => 'p.name LIKE ?').join(' AND ')} THEN 0 ELSE 1 END`,
+    rankParams: tokens.map((t) => `%${t}%`),
   }
 }
 
@@ -224,18 +238,21 @@ export async function getFilteredProducts(
     where.push(target.kind === 'c' ? 'p.category_id = ?' : 'p.subcategory_id = ?')
     params.push(target.id)
   }
-  if (q?.trim()) {
-    const sc = searchClause(q)
-    where.push(sc.sql)
-    params.push(...sc.params)
+  const search = q?.trim() ? searchClause(q) : undefined
+  if (search) {
+    where.push(search.sql)
+    params.push(...search.params)
   }
 
-  const order = (sort && SORT_ORDERS[sort]) || 'p.created_at DESC, p.id DESC'
+  // Bez izabranog sortiranja, kod pretrage prvo idu pogoci u naslovu
+  const chosen = sort ? SORT_ORDERS[sort] : undefined
+  const rank = !chosen && search?.rankSql ? search : undefined
+  const order = chosen ?? `${rank ? `${rank.rankSql}, ` : ''}p.created_at DESC, p.id DESC`
   const offset = (Math.max(1, page) - 1) * PAGE_SIZE
   const whereSql = where.join(' AND ')
 
   const [list, count] = await Promise.all([
-    rows<ProductRow>(`SELECT ${LIST_COLUMNS} ${FROM} WHERE ${whereSql} ORDER BY ${order} LIMIT ? OFFSET ?`, [...params, PAGE_SIZE, offset]),
+    rows<ProductRow>(`SELECT ${LIST_COLUMNS} ${FROM} WHERE ${whereSql} ORDER BY ${order} LIMIT ? OFFSET ?`, [...params, ...(rank?.rankParams ?? []), PAGE_SIZE, offset]),
     row<{ n: number }>(`SELECT COUNT(*) AS n ${FROM} WHERE ${whereSql}`, params),
   ])
   return { products: await toProducts(list), total: count?.n ?? 0 }

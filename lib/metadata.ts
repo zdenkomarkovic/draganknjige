@@ -39,7 +39,9 @@ export function buildMetadata({
   const fullTitle = title ? `${title} | ${SITE_NAME}` : SITE_NAME;
   // Canonical uvek apsolutan i sa trailing slash-om (isto kao na originalnom sajtu)
   const path = url ?? "/";
-  const canonicalUrl = (path.startsWith("http") ? path : `${SITE_URL}${path}`).replace(/\/?$/, "/");
+  const [base = SITE_URL, query] = (path.startsWith("http") ? path : `${SITE_URL}${path}`).split("?");
+  // Kosa crta ide na kraj putanje, a ne iza parametara (?page=2)
+  const canonicalUrl = base.replace(/\/?$/, "/") + (query ? `?${query}` : "");
   // Bez slike se koristi app/opengraph-image.tsx (Next ga dodaje automatski)
   const ogImage = image;
 

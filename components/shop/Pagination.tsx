@@ -1,6 +1,7 @@
 'use client'
 
-import { usePathname, useSearchParams, useRouter } from 'next/navigation'
+import Link from 'next/link'
+import { usePathname, useSearchParams } from 'next/navigation'
 
 interface Props {
   total: number
@@ -10,14 +11,14 @@ interface Props {
 export default function Pagination({ total, pageSize = 24 }: Props) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
-  const router = useRouter()
 
-  const currentPage = Math.max(1, parseInt(searchParams.get('page') ?? '1'))
+  const currentPage = Math.max(1, parseInt(searchParams.get('page') ?? '1') || 1)
   const totalPages = Math.ceil(total / pageSize)
 
   if (totalPages <= 1) return null
 
-  function goTo(page: number) {
+  // Pravi <a href> linkovi: pretraživači ne klikću dugmad, pa bez linkova ne vide stranice posle prve
+  function hrefFor(page: number) {
     const params = new URLSearchParams(searchParams.toString())
     if (page === 1) {
       params.delete('page')
@@ -25,29 +26,34 @@ export default function Pagination({ total, pageSize = 24 }: Props) {
       params.set('page', String(page))
     }
     const qs = params.toString()
-    router.push(qs ? `${pathname}?${qs}` : pathname)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return qs ? `${pathname}?${qs}` : pathname
   }
 
-  // Prikazuje max 5 stranica oko trenutne
-  const pages: (number | '...')[] = []
-  for (let i = 1; i <= totalPages; i++) {
-    if (i === 1 || i === totalPages || (i >= currentPage - 2 && i <= currentPage + 2)) {
-      pages.push(i)
-    } else if (pages[pages.length - 1] !== '...') {
-      pages.push('...')
-    }
+  // 5 stranica oko trenutne, prva, poslednja i skokovi (±10, ±100) da duboke stranice budu blizu
+  const wanted = new Set([1, totalPages])
+  for (const d of [-100, -10, -2, -1, 0, 1, 2, 10, 100]) {
+    const n = currentPage + d
+    if (n >= 1 && n <= totalPages) wanted.add(n)
   }
+  const pages: (number | '...')[] = []
+  let previous = 0
+  for (const n of [...wanted].sort((x, y) => x - y)) {
+    if (n - previous > 1) pages.push('...')
+    pages.push(n)
+    previous = n
+  }
+
+  const arrow = 'px-3 py-2 text-sm border border-gray-200 rounded-lg transition-colors'
 
   return (
-    <div className="flex items-center justify-center gap-1 mt-12">
-      <button
-        onClick={() => goTo(currentPage - 1)}
-        disabled={currentPage === 1}
-        className="px-3 py-2 text-sm border border-gray-200 rounded-lg hover:border-brand disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-      >
-        ←
-      </button>
+    <nav aria-label="Stranice" className="flex flex-wrap items-center justify-center gap-1 mt-12">
+      {currentPage > 1 ? (
+        <Link href={hrefFor(currentPage - 1)} prefetch={false} rel="prev" aria-label="Prethodna stranica" className={`${arrow} hover:border-brand`}>
+          ←
+        </Link>
+      ) : (
+        <span className={`${arrow} opacity-30`}>←</span>
+      )}
 
       {pages.map((p, i) =>
         p === '...' ? (
@@ -55,27 +61,29 @@ export default function Pagination({ total, pageSize = 24 }: Props) {
             …
           </span>
         ) : (
-          <button
+          <Link
             key={p}
-            onClick={() => goTo(p)}
-            className={`min-w-[36px] px-3 py-2 text-sm border rounded-lg transition-colors ${
+            href={hrefFor(p)}
+            prefetch={false}
+            aria-current={p === currentPage ? 'page' : undefined}
+            className={`min-w-[36px] text-center px-3 py-2 text-sm border rounded-lg transition-colors ${
               p === currentPage
                 ? 'bg-brand text-white border-black'
                 : 'border-gray-200 hover:border-brand'
             }`}
           >
             {p}
-          </button>
+          </Link>
         )
       )}
 
-      <button
-        onClick={() => goTo(currentPage + 1)}
-        disabled={currentPage === totalPages}
-        className="px-3 py-2 text-sm border border-gray-200 rounded-lg hover:border-brand disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-      >
-        →
-      </button>
-    </div>
+      {currentPage < totalPages ? (
+        <Link href={hrefFor(currentPage + 1)} prefetch={false} rel="next" aria-label="Sledeća stranica" className={`${arrow} hover:border-brand`}>
+          →
+        </Link>
+      ) : (
+        <span className={`${arrow} opacity-30`}>→</span>
+      )}
+    </nav>
   )
 }
